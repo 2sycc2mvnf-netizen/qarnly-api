@@ -1,0 +1,8 @@
+name = "qarnly-api"
+main = "worker.js"
+compatibility_date = "2026-12-18"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "qarnly-db"
+database_id = "e3b2d934-29d7-457c-9313-2842c8a3e375"
