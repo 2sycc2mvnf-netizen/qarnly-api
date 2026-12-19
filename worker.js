@@ -116,7 +116,7 @@ export default {
           }
           if (path === "/api/admin/import") {
             const rows = Array.isArray(body.rows) ? body.rows : [];
-            if (!rows.length || rows.length > 100) return json({ error: "Upload between 1 and 100 CSV rows per batch" }, 400);
+            if (!rows.length || rows.length > 500) return json({ error: "Upload between 1 and 500 CSV rows per batch" }, 400);
             let productsAdded = 0, storesAdded = 0, offersAdded = 0, offersUpdated = 0, imagesUpdated = 0;
             const errors = [];
             for (let i = 0; i < rows.length; i++) {
@@ -145,23 +145,6 @@ export default {
               let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
               if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
 
-              // For image enrichment, update every exact iPhone 18 variant duplicate,
-              // even when the CSV model already matches one existing row.
-              if (String(row.image_url || "").trim()) {
-                const wantedKey = iphoneVariantKey([nameAr, row.name_en, model].join(" "));
-                if (wantedKey) {
-                  const candidates = await env.DB.prepare(
-                    "SELECT id, name_ar, name_en, model FROM products WHERE name_ar LIKE '%17%' OR name_ar LIKE '%18%' OR name_en LIKE '%iPhone 17%' OR name_en LIKE '%iPhone 18%' OR model LIKE '%IPHONE17%' OR model LIKE '%IPHONE18%'"
-                  ).all();
-                  const matches = candidates.results.filter(p =>
-                    iphoneVariantKey([p.name_ar, p.name_en, p.model].join(" ")) === wantedKey
-                  );
-                  if (matches.length >= 1) {
-                    product = { id: matches[0].id, matchedIds: [...new Set(matches.map(p => p.id))] };
-                  }
-                }
-              }
-
               let productId;
               if (product) {
                 productId = product.id;
@@ -187,6 +170,31 @@ export default {
                 productId = inserted.meta.last_row_id;
                 productsAdded++;
               }
+              // Save structured variant attributes such as color, capacity, size, connectivity and region.
+              for (const [key, rawValue] of Object.entries(row)) {
+                if (!key.startsWith("spec_") || rawValue == null || String(rawValue).trim() === "") continue;
+                const specName = key.slice(5).trim();
+                const specValue = String(rawValue).trim();
+                if (!specName) continue;
+                const oldSpec = await env.DB.prepare("SELECT id FROM product_specs WHERE product_id = ? AND spec_name = ? LIMIT 1").bind(productId, specName).first();
+                if (oldSpec) {
+                  await env.DB.prepare("UPDATE product_specs SET spec_value = ? WHERE id = ?").bind(specValue, oldSpec.id).run();
+                } else {
+                  await env.DB.prepare("INSERT INTO product_specs (product_id, spec_name, spec_value) VALUES (?, ?, ?)").bind(productId, specName, specValue).run();
+                }
+              }
+              // Save optional verified gallery images without copying images across variants.
+              const imageCandidates = [
+                { url: String(row.image_url || "").trim(), primary: 1 },
+                { url: String(row.image_url_2 || "").trim(), primary: 0 },
+                { url: String(row.image_url_3 || "").trim(), primary: 0 },
+                { url: String(row.image_url_4 || "").trim(), primary: 0 }
+              ].filter(x => /^https:\/\//i.test(x.url));
+              for (const candidate of imageCandidates) {
+                const existingImage = await env.DB.prepare("SELECT id FROM product_images WHERE product_id = ? AND image_url = ? LIMIT 1").bind(productId, candidate.url).first();
+                if (!existingImage) await env.DB.prepare("INSERT INTO product_images (product_id, image_url, is_primary) VALUES (?, ?, ?)").bind(productId, candidate.url, candidate.primary).run();
+              }
+
               const storeName = String(row.store_name || "").trim();
               const price = row.price === "" || row.price == null ? null : Number(row.price);
               const productUrl = String(row.product_url || "").trim();
