@@ -54,6 +54,7 @@ export default {
         const categoryId = Number.parseInt(url.searchParams.get("category_id") || "", 10);
         const brandId = Number.parseInt(url.searchParams.get("brand_id") || "", 10);
         const limit = clampLimit(url.searchParams.get("limit"));
+        const sort = url.searchParams.get("sort") || "price_asc";
 
         let sql = `
           SELECT DISTINCT
@@ -89,7 +90,8 @@ export default {
           bindings.push(brandId);
         }
         if (where.length) sql += " WHERE " + where.join(" AND ");
-        sql += " ORDER BY p.id DESC LIMIT ?";
+        const orderBy = sort === "newest" ? "p.id DESC" : sort === "price_desc" ? "(min_price IS NULL) ASC, min_price DESC, p.id DESC" : "(min_price IS NULL) ASC, min_price ASC, p.id DESC";
+        sql += ` ORDER BY ${orderBy} LIMIT ?`;
         bindings.push(limit);
 
         const { results } = await env.DB.prepare(sql).bind(...bindings).all();
