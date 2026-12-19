@@ -9,6 +9,27 @@ function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: CORS });
 }
 
+
+function iphoneVariantKey(value) {
+  const s = String(value || "").toLowerCase()
+    .replace(/[آأإٱ]/g, "ا")
+    .replace(/\s+/g, " ")
+    .replace(/جيجابايت|جيجا بايت|جيجا/g, "gb")
+    .replace(/تيرابايت|تيرا بايت|تيرا/g, "tb");
+  if (!/(iphone|ايفون)/.test(s) || !/18/.test(s) || !/pro|برو/.test(s)) return null;
+  const isMax = /promax|pro max|برو ماكس/.test(s);
+  const cap = s.match(/(256|512|1|2)\s*(gb|tb)/);
+  if (!cap) return null;
+  const capacity = cap[1] + cap[2];
+  let color = null;
+  if (/burgundy|عنابي/.test(s)) color = "burgundy";
+  else if (/glacier|جليدي/.test(s)) color = "glacier";
+  else if (/silver|فضي/.test(s)) color = "silver";
+  else if (/black|اسود/.test(s)) color = "black";
+  if (!color) return null;
+  return ["18", "pro", isMax ? "max" : "regular", capacity, color].join("|");
+}
+
 function clampLimit(value, fallback = 20, max = 50) {
   const n = Number.parseInt(value || "", 10);
   return Number.isFinite(n) ? Math.min(Math.max(n, 1), max) : fallback;
@@ -93,7 +114,7 @@ export default {
           if (path === "/api/admin/import") {
             const rows = Array.isArray(body.rows) ? body.rows : [];
             if (!rows.length || rows.length > 100) return json({ error: "Upload between 1 and 100 CSV rows per batch" }, 400);
-            let productsAdded = 0, storesAdded = 0, offersAdded = 0, offersUpdated = 0;
+            let productsAdded = 0, storesAdded = 0, offersAdded = 0, offersUpdated = 0, imagesUpdated = 0;
             const errors = [];
             for (let i = 0; i < rows.length; i++) {
               const row = rows[i] || {};
@@ -120,14 +141,36 @@ export default {
               }
               let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
               if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
+
+              // Safe fallback for iPhone 18 variants: match only a unique family + capacity + color signature.
+              if (!product && String(row.image_url || "").trim()) {
+                const wantedKey = iphoneVariantKey([nameAr, row.name_en, model].join(" "));
+                if (wantedKey) {
+                  const candidates = await env.DB.prepare(
+                    "SELECT id, name_ar, name_en, model FROM products WHERE name_ar LIKE '%18%' OR name_en LIKE '%iPhone 18%' OR model LIKE '%IPHONE18%'"
+                  ).all();
+                  const matches = candidates.results.filter(p =>
+                    iphoneVariantKey([p.name_ar, p.name_en, p.model].join(" ")) === wantedKey
+                  );
+                  if (matches.length === 1) product = { id: matches[0].id };
+                  else if (matches.length > 1) {
+                    errors.push({ row: i + 2, error: "مطابقة صورة غير مؤكدة: يوجد أكثر من منتج بنفس الموديل والسعة واللون." });
+                    continue;
+                  }
+                }
+              }
+
               let productId;
               if (product) {
                 productId = product.id;
-                // Enrich an existing catalog item only when a non-empty image URL is supplied.
                 const imageUrl = String(row.image_url || "").trim();
                 if (imageUrl && /^https:\/\//i.test(imageUrl)) {
                   await env.DB.prepare("UPDATE products SET image_url = ? WHERE id = ?").bind(imageUrl, productId).run();
+                  imagesUpdated++;
                 }
+              } else if (String(row.update_existing_only || "").toLowerCase() === "true") {
+                errors.push({ row: i + 2, error: "لم يتم العثور على منتج مطابق؛ تم تخطي الصف لمنع إنشاء منتج مكرر." });
+                continue;
               } else {
                 const inserted = await env.DB.prepare(
                   "INSERT INTO products (name_ar, name_en, model, description, image_url, category_id, brand_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -160,7 +203,7 @@ export default {
                 offersAdded++;
               }
             }
-            return json({ ok: true, rows_received: rows.length, products_added: productsAdded, stores_added: storesAdded, offers_added: offersAdded, offers_updated: offersUpdated, errors });
+            return json({ ok: true, rows_received: rows.length, products_added: productsAdded, stores_added: storesAdded, offers_added: offersAdded, offers_updated: offersUpdated, images_updated: imagesUpdated, errors });
           }
         }
         return json({ error: "Not found" }, 404);
