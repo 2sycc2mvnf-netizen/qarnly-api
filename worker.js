@@ -83,12 +83,26 @@ export default {
             for (let i = 0; i < rows.length; i++) {
               const row = rows[i] || {};
               const nameAr = String(row.name_ar || "").trim();
-              const categoryId = Number(row.category_id);
-              if (!nameAr || !Number.isInteger(categoryId) || categoryId <= 0) {
-                errors.push({ row: i + 2, error: "اسم المنتج بالعربي ورقم القسم مطلوبان" });
+              const categoryIdInput = Number(row.category_id);
+              let category = null;
+              if (Number.isInteger(categoryIdInput) && categoryIdInput > 0) {
+                category = await env.DB.prepare("SELECT id FROM categories WHERE id = ?").bind(categoryIdInput).first();
+              } else {
+                const categoryName = String(row.category_name_ar || "").trim();
+                const categorySlug = String(row.category_slug || "").trim();
+                if (categorySlug) category = await env.DB.prepare("SELECT id FROM categories WHERE slug = ?").bind(categorySlug).first();
+                if (!category && categoryName) category = await env.DB.prepare("SELECT id FROM categories WHERE name_ar = ?").bind(categoryName).first();
+              }
+              if (!nameAr || !category) {
+                errors.push({ row: i + 2, error: "اسم المنتج والقسم الصحيح (category_id أو category_name_ar أو category_slug) مطلوبان" });
                 continue;
               }
               const model = String(row.model || "").trim();
+              let brandId = row.brand_id ? Number(row.brand_id) : null;
+              if (!brandId && String(row.brand_name || "").trim()) {
+                const brand = await env.DB.prepare("SELECT id FROM brands WHERE name = ? LIMIT 1").bind(String(row.brand_name).trim()).first();
+                if (brand) brandId = brand.id;
+              }
               let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
               if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
               let productId;
@@ -96,7 +110,7 @@ export default {
               else {
                 const inserted = await env.DB.prepare(
                   "INSERT INTO products (name_ar, name_en, model, description, image_url, category_id, brand_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
-                ).bind(nameAr, String(row.name_en || ""), model, String(row.description || ""), String(row.image_url || ""), categoryId, row.brand_id ? Number(row.brand_id) : null).run();
+                ).bind(nameAr, String(row.name_en || ""), model, String(row.description || ""), String(row.image_url || ""), category.id, brandId).run();
                 productId = inserted.meta.last_row_id;
                 productsAdded++;
               }
