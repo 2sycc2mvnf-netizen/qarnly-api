@@ -49,6 +49,13 @@ export default {
         return json({ results });
       }
 
+      if (path === "/api/stores") {
+        const { results } = await env.DB.prepare(
+          "SELECT id, name, website FROM stores ORDER BY name"
+        ).all();
+        return json({ results });
+      }
+
       if (path === "/api/products") {
         const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
         const categoryId = Number.parseInt(url.searchParams.get("category_id") || "", 10);
@@ -144,7 +151,7 @@ export default {
       }
 
       return json({ error: "Not found", available: [
-        "/api/health", "/api/categories", "/api/brands",
+        "/api/health", "/api/categories", "/api/brands", "/api/stores",
         "/api/products?q=iphone", "/api/products/1"
       ] }, 404);
     } catch (error) {
