@@ -75,6 +75,58 @@ export default {
             ).bind(productId, storeId, price, String(body.product_url)).run();
             return json({ ok: true, id: result.meta.last_row_id }, 201);
           }
+          if (path === "/api/admin/import") {
+            const rows = Array.isArray(body.rows) ? body.rows : [];
+            if (!rows.length || rows.length > 100) return json({ error: "Upload between 1 and 100 CSV rows per batch" }, 400);
+            let productsAdded = 0, storesAdded = 0, offersAdded = 0, offersUpdated = 0;
+            const errors = [];
+            for (let i = 0; i < rows.length; i++) {
+              const row = rows[i] || {};
+              const nameAr = String(row.name_ar || "").trim();
+              const categoryId = Number(row.category_id);
+              if (!nameAr || !Number.isInteger(categoryId) || categoryId <= 0) {
+                errors.push({ row: i + 2, error: "اسم المنتج بالعربي ورقم القسم مطلوبان" });
+                continue;
+              }
+              const model = String(row.model || "").trim();
+              let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
+              if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
+              let productId;
+              if (product) productId = product.id;
+              else {
+                const inserted = await env.DB.prepare(
+                  "INSERT INTO products (name_ar, name_en, model, description, image_url, category_id, brand_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                ).bind(nameAr, String(row.name_en || ""), model, String(row.description || ""), String(row.image_url || ""), categoryId, row.brand_id ? Number(row.brand_id) : null).run();
+                productId = inserted.meta.last_row_id;
+                productsAdded++;
+              }
+              const storeName = String(row.store_name || "").trim();
+              const price = row.price === "" || row.price == null ? null : Number(row.price);
+              const productUrl = String(row.product_url || "").trim();
+              if (!storeName && price == null && !productUrl) continue;
+              if (!storeName || !Number.isFinite(price) || price <= 0 || !/^https:\/\//i.test(productUrl)) {
+                errors.push({ row: i + 2, error: "بيانات العرض غير مكتملة: اسم المتجر وسعر موجب ورابط HTTPS مطلوبة" });
+                continue;
+              }
+              let store = await env.DB.prepare("SELECT id FROM stores WHERE name = ? LIMIT 1").bind(storeName).first();
+              let storeId;
+              if (store) storeId = store.id;
+              else {
+                const insertedStore = await env.DB.prepare("INSERT INTO stores (name, website) VALUES (?, ?)").bind(storeName, String(row.store_website || "")).run();
+                storeId = insertedStore.meta.last_row_id;
+                storesAdded++;
+              }
+              const existingOffer = await env.DB.prepare("SELECT id FROM offers WHERE product_id = ? AND store_id = ? LIMIT 1").bind(productId, storeId).first();
+              if (existingOffer) {
+                await env.DB.prepare("UPDATE offers SET price = ?, product_url = ?, currency = 'SAR', updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(price, productUrl, existingOffer.id).run();
+                offersUpdated++;
+              } else {
+                await env.DB.prepare("INSERT INTO offers (product_id, store_id, price, currency, product_url, updated_at) VALUES (?, ?, ?, 'SAR', ?, CURRENT_TIMESTAMP)").bind(productId, storeId, price, productUrl).run();
+                offersAdded++;
+              }
+            }
+            return json({ ok: true, rows_received: rows.length, products_added: productsAdded, stores_added: storesAdded, offers_added: offersAdded, offers_updated: offersUpdated, errors });
+          }
         }
         return json({ error: "Not found" }, 404);
       }
