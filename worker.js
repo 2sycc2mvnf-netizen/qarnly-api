@@ -16,7 +16,8 @@ function iphoneVariantKey(value) {
     .replace(/\s+/g, " ")
     .replace(/جيجابايت|جيجا بايت|جيجا/g, "gb")
     .replace(/تيرابايت|تيرا بايت|تيرا/g, "tb");
-  if (!/(iphone|ايفون)/.test(s) || !/18/.test(s) || !/pro|برو/.test(s)) return null;
+  if (!/(iphone|ايفون)/.test(s) || !/(17|18)/.test(s) || !/pro|برو/.test(s)) return null;
+  const generation = (s.match(/(17|18)/) || [])[1];
   const isMax = /promax|pro max|برو ماكس/.test(s);
   const cap = s.match(/(256|512|1|2)\s*(gb|tb)/);
   if (!cap) return null;
@@ -26,8 +27,10 @@ function iphoneVariantKey(value) {
   else if (/glacier|جليدي/.test(s)) color = "glacier";
   else if (/silver|فضي/.test(s)) color = "silver";
   else if (/black|اسود/.test(s)) color = "black";
+  else if (/cosmic orange|orange|برتقالي|اورنج/.test(s)) color = "orange";
+  else if (/deep blue|blue|ازرق|أزرق/.test(s)) color = "blue";
   if (!color) return null;
-  return ["18", "pro", isMax ? "max" : "regular", capacity, color].join("|");
+  return [generation, "pro", isMax ? "max" : "regular", capacity, color].join("|");
 }
 
 function clampLimit(value, fallback = 20, max = 50) {
@@ -148,7 +151,7 @@ export default {
                 const wantedKey = iphoneVariantKey([nameAr, row.name_en, model].join(" "));
                 if (wantedKey) {
                   const candidates = await env.DB.prepare(
-                    "SELECT id, name_ar, name_en, model FROM products WHERE name_ar LIKE '%18%' OR name_en LIKE '%iPhone 18%' OR model LIKE '%IPHONE18%'"
+                    "SELECT id, name_ar, name_en, model FROM products WHERE name_ar LIKE '%17%' OR name_ar LIKE '%18%' OR name_en LIKE '%iPhone 17%' OR name_en LIKE '%iPhone 18%' OR model LIKE '%IPHONE17%' OR model LIKE '%IPHONE18%'"
                   ).all();
                   const matches = candidates.results.filter(p =>
                     iphoneVariantKey([p.name_ar, p.name_en, p.model].join(" ")) === wantedKey
