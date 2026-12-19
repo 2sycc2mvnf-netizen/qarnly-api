@@ -152,11 +152,7 @@ export default {
                   const matches = candidates.results.filter(p =>
                     iphoneVariantKey([p.name_ar, p.name_en, p.model].join(" ")) === wantedKey
                   );
-                  if (matches.length === 1) product = { id: matches[0].id };
-                  else if (matches.length > 1) {
-                    errors.push({ row: i + 2, error: "مطابقة صورة غير مؤكدة: يوجد أكثر من منتج بنفس الموديل والسعة واللون." });
-                    continue;
-                  }
+                  if (matches.length >= 1) product = { id: matches[0].id, matchedIds: matches.map(p => p.id) };
                 }
               }
 
@@ -165,8 +161,15 @@ export default {
                 productId = product.id;
                 const imageUrl = String(row.image_url || "").trim();
                 if (imageUrl && /^https:\/\//i.test(imageUrl)) {
-                  await env.DB.prepare("UPDATE products SET image_url = ? WHERE id = ?").bind(imageUrl, productId).run();
-                  imagesUpdated++;
+                  if (product.matchedIds && product.matchedIds.length > 1) {
+                    for (const matchedId of product.matchedIds) {
+                      await env.DB.prepare("UPDATE products SET image_url = ? WHERE id = ?").bind(imageUrl, matchedId).run();
+                      imagesUpdated++;
+                    }
+                  } else {
+                    await env.DB.prepare("UPDATE products SET image_url = ? WHERE id = ?").bind(imageUrl, productId).run();
+                    imagesUpdated++;
+                  }
                 }
               } else if (String(row.update_existing_only || "").toLowerCase() === "true") {
                 errors.push({ row: i + 2, error: "لم يتم العثور على منتج مطابق؛ تم تخطي الصف لمنع إنشاء منتج مكرر." });
