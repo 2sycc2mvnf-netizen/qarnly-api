@@ -142,8 +142,9 @@ export default {
               let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
               if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
 
-              // Safe fallback for iPhone 18 variants: match only a unique family + capacity + color signature.
-              if (!product && String(row.image_url || "").trim()) {
+              // For image enrichment, update every exact iPhone 18 variant duplicate,
+              // even when the CSV model already matches one existing row.
+              if (String(row.image_url || "").trim()) {
                 const wantedKey = iphoneVariantKey([nameAr, row.name_en, model].join(" "));
                 if (wantedKey) {
                   const candidates = await env.DB.prepare(
@@ -152,7 +153,9 @@ export default {
                   const matches = candidates.results.filter(p =>
                     iphoneVariantKey([p.name_ar, p.name_en, p.model].join(" ")) === wantedKey
                   );
-                  if (matches.length >= 1) product = { id: matches[0].id, matchedIds: matches.map(p => p.id) };
+                  if (matches.length >= 1) {
+                    product = { id: matches[0].id, matchedIds: [...new Set(matches.map(p => p.id))] };
+                  }
                 }
               }
 
