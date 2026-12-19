@@ -195,14 +195,16 @@ export default {
 
         if (q) {
           where.push(`(
-            p.name_ar LIKE ? OR p.name_en LIKE ? OR p.model LIKE ?
+            REPLACE(REPLACE(REPLACE(REPLACE(p.name_ar, 'آ', 'ا'), 'أ', 'ا'), 'إ', 'ا'), 'ٱ', 'ا') LIKE ?
+            OR p.name_en LIKE ? OR p.model LIKE ?
             OR EXISTS (
               SELECT 1 FROM product_aliases pa
               WHERE pa.product_id = p.id AND pa.alias LIKE ?
             )
           )`);
-          const term = `%${q}%`;
-          bindings.push(term, term, term, term);
+          const normalizedQ = q.replace(/[آأإٱ]/g, String.fromCharCode(1575));
+          const term = `%${normalizedQ}%`;
+          bindings.push(term, `%${q}%`, `%${q}%`, `%${normalizedQ}%`);
         }
         if (Number.isInteger(categoryId) && categoryId > 0) {
           where.push("p.category_id = ?");
