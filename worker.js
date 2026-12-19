@@ -1,6 +1,6 @@
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
   "Content-Type": "application/json; charset=utf-8"
 };
@@ -19,9 +19,6 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS });
     }
-    if (request.method !== "GET") {
-      return json({ error: "Method not allowed" }, 405);
-    }
     if (!env.DB) {
       return json({ error: "Database binding DB is missing" }, 500);
     }
@@ -30,6 +27,54 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
+
+      const adminPath = path.startsWith("/api/admin/");
+      if (adminPath) {
+        const token = request.headers.get("Authorization") || "";
+        if (!env.ADMIN_TOKEN || token !== "Bearer " + env.ADMIN_TOKEN) {
+          return json({ error: "Unauthorized" }, 401);
+        }
+        if (request.method === "GET" && path === "/api/admin/summary") {
+          const [products, stores, offers] = await Promise.all([
+            env.DB.prepare("SELECT COUNT(*) AS total FROM products").first(),
+            env.DB.prepare("SELECT COUNT(*) AS total FROM stores").first(),
+            env.DB.prepare("SELECT COUNT(*) AS total FROM offers").first()
+          ]);
+          return json({ products: products.total, stores: stores.total, offers: offers.total });
+        }
+        if (request.method === "POST") {
+          const body = await request.json();
+          if (path === "/api/admin/products") {
+            const nameAr = String(body.name_ar || "").trim();
+            if (!nameAr || !Number.isInteger(Number(body.category_id))) return json({ error: "Arabic name and category are required" }, 400);
+            const result = await env.DB.prepare(
+              "INSERT INTO products (name_ar, name_en, model, description, image_url, category_id, brand_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
+            ).bind(nameAr, String(body.name_en || ""), String(body.model || ""), String(body.description || ""), String(body.image_url || ""), Number(body.category_id), body.brand_id ? Number(body.brand_id) : null).run();
+            return json({ ok: true, id: result.meta.last_row_id }, 201);
+          }
+          if (path === "/api/admin/stores") {
+            const name = String(body.name || "").trim();
+            if (!name) return json({ error: "Store name is required" }, 400);
+            const result = await env.DB.prepare(
+              "INSERT INTO stores (name, website) VALUES (?, ?)"
+            ).bind(name, String(body.website || "")).run();
+            return json({ ok: true, id: result.meta.last_row_id }, 201);
+          }
+          if (path === "/api/admin/offers") {
+            const productId = Number(body.product_id), storeId = Number(body.store_id), price = Number(body.price);
+            if (!Number.isInteger(productId) || !Number.isInteger(storeId) || !Number.isFinite(price) || price <= 0 || !String(body.product_url || "").startsWith("https://")) {
+              return json({ error: "Valid product, store, positive price and https product URL are required" }, 400);
+            }
+            const result = await env.DB.prepare(
+              "INSERT INTO offers (product_id, store_id, price, currency, product_url, updated_at) VALUES (?, ?, ?, 'SAR', ?, CURRENT_TIMESTAMP)"
+            ).bind(productId, storeId, price, String(body.product_url)).run();
+            return json({ ok: true, id: result.meta.last_row_id }, 201);
+          }
+        }
+        return json({ error: "Not found" }, 404);
+      }
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+
       if (path === "/" || path === "/api/health") {
         const result = await env.DB.prepare("SELECT 1 AS ok").first();
         return json({ ok: result?.ok === 1, service: "qarnly-api", database: "connected" });
