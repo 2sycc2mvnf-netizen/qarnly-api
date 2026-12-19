@@ -121,8 +121,14 @@ export default {
               let product = model ? await env.DB.prepare("SELECT id FROM products WHERE model = ? LIMIT 1").bind(model).first() : null;
               if (!product) product = await env.DB.prepare("SELECT id FROM products WHERE name_ar = ? LIMIT 1").bind(nameAr).first();
               let productId;
-              if (product) productId = product.id;
-              else {
+              if (product) {
+                productId = product.id;
+                // Enrich an existing catalog item only when a non-empty image URL is supplied.
+                const imageUrl = String(row.image_url || "").trim();
+                if (imageUrl && /^https:\/\//i.test(imageUrl)) {
+                  await env.DB.prepare("UPDATE products SET image_url = ? WHERE id = ?").bind(imageUrl, productId).run();
+                }
+              } else {
                 const inserted = await env.DB.prepare(
                   "INSERT INTO products (name_ar, name_en, model, description, image_url, category_id, brand_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
                 ).bind(nameAr, String(row.name_en || ""), model, String(row.description || ""), String(row.image_url || ""), category.id, brandId).run();
