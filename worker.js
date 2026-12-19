@@ -28,6 +28,11 @@ export default {
 
     try {
 
+      // Safe configuration check: reports presence only, never exposes the secret value.
+      if (request.method === "GET" && path === "/api/admin/status") {
+        return json({ admin_token_configured: Boolean(env.ADMIN_TOKEN) });
+      }
+
       const adminPath = path.startsWith("/api/admin/");
       if (adminPath) {
         const token = request.headers.get("Authorization") || "";
