@@ -39,6 +39,21 @@ export default {
         if (!env.ADMIN_TOKEN || token !== "Bearer " + env.ADMIN_TOKEN) {
           return json({ error: "Unauthorized" }, 401);
         }
+        if (request.method === "POST" && path === "/api/admin/cleanup-initial-test") {
+          const test = await env.DB.prepare("SELECT id FROM products WHERE id = 1 AND name_ar = ? LIMIT 1").bind("آيفون 17 برو ماكس").first();
+          if (!test) return json({ error: "لم يتم العثور على المنتج التجريبي المحدد." }, 404);
+          await env.DB.prepare("DELETE FROM offers WHERE product_id = ?").bind(test.id).run();
+          await env.DB.prepare("DELETE FROM product_specs WHERE product_id = ?").bind(test.id).run();
+          await env.DB.prepare("DELETE FROM product_images WHERE product_id = ?").bind(test.id).run();
+          await env.DB.prepare("DELETE FROM product_aliases WHERE product_id = ?").bind(test.id).run();
+          await env.DB.prepare("DELETE FROM products WHERE id = ?").bind(test.id).run();
+          const amazon = await env.DB.prepare("SELECT id FROM stores WHERE name = ? LIMIT 1").bind("Amazon").first();
+          if (amazon) {
+            const linked = await env.DB.prepare("SELECT id FROM offers WHERE store_id = ? LIMIT 1").bind(amazon.id).first();
+            if (!linked) await env.DB.prepare("DELETE FROM stores WHERE id = ?").bind(amazon.id).run();
+          }
+          return json({ ok: true, product_removed: true });
+        }
         if (request.method === "GET" && path === "/api/admin/summary") {
           const [products, stores, offers] = await Promise.all([
             env.DB.prepare("SELECT COUNT(*) AS total FROM products").first(),
